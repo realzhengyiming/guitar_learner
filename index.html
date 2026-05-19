@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>吉他练习 Demo</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="topbar">
+        <div>
+          <p class="eyebrow">HTML Guitar Trainer</p>
+          <h1>吉他谱读取与练习 Demo</h1>
+        </div>
+        <div class="top-actions">
+          <button id="loadSampleBtn" type="button">载入示例谱</button>
+          <label class="file-button">
+            导入谱子
+            <input id="fileInput" type="file" accept=".txt,.chord,.tab,.pro,.gp.txt" />
+          </label>
+        </div>
+      </section>
+
+      <section class="workspace">
+        <aside class="panel score-panel">
+          <div class="panel-header">
+            <h2>谱子读取</h2>
+            <span id="parseStatus">等待输入</span>
+          </div>
+          <textarea id="scoreInput" spellcheck="false" placeholder="粘贴和弦谱、简单 TAB 或 ChordPro，例如：
+Title: 小星星练习
+BPM: 92
+Time: 4/4
+Key: C
+
+[C]Twinkle [F]twinkle [C]little [G]star
+| C / / / | F / C / | G / C / |
+e|-----0-0---3-3---|
+B|-1-1-------------|"></textarea>
+          <div class="reader-grid">
+            <div>
+              <span>曲名</span>
+              <strong id="songTitle">-</strong>
+            </div>
+            <div>
+              <span>BPM</span>
+              <strong id="songBpm">-</strong>
+            </div>
+            <div>
+              <span>拍号</span>
+              <strong id="songTime">-</strong>
+            </div>
+            <div>
+              <span>调性</span>
+              <strong id="songKey">-</strong>
+            </div>
+          </div>
+        </aside>
+
+        <section class="main-stage">
+          <div class="transport panel">
+            <div class="transport-row">
+              <button id="playBtn" class="primary" type="button">播放练习</button>
+              <button id="stopBtn" type="button">停止</button>
+              <button id="metronomeBtn" type="button">节拍器</button>
+              <label class="toggle">
+                <input id="smartSlow" type="checkbox" checked />
+                <span>错音自动降速</span>
+              </label>
+            </div>
+            <div class="tempo-control">
+              <label for="tempoRange">速度 <strong id="tempoLabel">90</strong> BPM</label>
+              <input id="tempoRange" type="range" min="45" max="180" value="90" />
+            </div>
+            <div class="progress-shell">
+              <div id="progressFill"></div>
+              <span id="progressText">0%</span>
+            </div>
+          </div>
+
+          <div class="score-preview panel">
+            <div class="panel-header">
+              <h2>谱面预览</h2>
+              <span id="previewStatus">自动排版</span>
+            </div>
+            <div id="scorePreview" class="score-preview-body"></div>
+          </div>
+
+          <div class="timeline panel">
+            <div class="panel-header">
+              <h2>动态进度</h2>
+              <span id="currentBeat">未开始</span>
+            </div>
+            <div id="beatGrid" class="beat-grid"></div>
+          </div>
+
+          <div class="practice-grid">
+            <section class="panel">
+              <div class="panel-header">
+                <h2>和弦预练习</h2>
+                <span id="chordCount">0 个</span>
+              </div>
+              <div id="chordList" class="chord-list"></div>
+              <div id="chordDiagram" class="chord-diagram"></div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-header">
+                <h2>调音 / 判定</h2>
+                <span id="micStatus">麦克风未开启</span>
+              </div>
+              <div class="tuner">
+                <div id="detectedNote" class="note">--</div>
+                <div id="detectedFreq" class="freq">0 Hz</div>
+                <div class="needle-track">
+                  <div id="needle" class="needle"></div>
+                </div>
+                <div class="string-buttons">
+                  <button data-string="E2" type="button">6E</button>
+                  <button data-string="A2" type="button">5A</button>
+                  <button data-string="D3" type="button">4D</button>
+                  <button data-string="G3" type="button">3G</button>
+                  <button data-string="B3" type="button">2B</button>
+                  <button data-string="E4" type="button">1E</button>
+                </div>
+                <button id="micBtn" class="primary" type="button">开启麦克风</button>
+              </div>
+            </section>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <script src="app.js"></script>
+  </body>
+</html>

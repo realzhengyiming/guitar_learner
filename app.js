@@ -1,0 +1,482 @@
+const NOTE_FREQ = {
+  C2: 65.41, D2: 73.42, E2: 82.41, F2: 87.31, G2: 98.0, A2: 110.0, B2: 123.47,
+  C3: 130.81, D3: 146.83, E3: 164.81, F3: 174.61, G3: 196.0, A3: 220.0, B3: 246.94,
+  C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, G4: 392.0, A4: 440.0, B4: 493.88
+};
+
+const CHORDS = {
+  C: { muted: ["x", "3", "2", "0", "1", "0"], fingers: [[5, 1, 1], [4, 2, 2], [2, 3, 3]] },
+  G: { muted: ["3", "2", "0", "0", "0", "3"], fingers: [[6, 3, 2], [5, 2, 1], [1, 3, 3]] },
+  D: { muted: ["x", "x", "0", "2", "3", "2"], fingers: [[3, 2, 1], [2, 3, 3], [1, 2, 2]] },
+  A: { muted: ["x", "0", "2", "2", "2", "0"], fingers: [[4, 2, 1], [3, 2, 2], [2, 2, 3]] },
+  E: { muted: ["0", "2", "2", "1", "0", "0"], fingers: [[5, 2, 2], [4, 2, 3], [3, 1, 1]] },
+  F: { muted: ["1", "3", "3", "2", "1", "1"], fingers: [[6, 1, 1], [5, 3, 3], [4, 3, 4], [3, 2, 2], [2, 1, 1], [1, 1, 1]] },
+  Am: { muted: ["x", "0", "2", "2", "1", "0"], fingers: [[4, 2, 2], [3, 2, 3], [2, 1, 1]] },
+  Em: { muted: ["0", "2", "2", "0", "0", "0"], fingers: [[5, 2, 2], [4, 2, 3]] },
+  Dm: { muted: ["x", "x", "0", "2", "3", "1"], fingers: [[3, 2, 2], [2, 3, 3], [1, 1, 1]] }
+};
+
+const sampleScore = `Title: 小星星练习
+BPM: 92
+Time: 4/4
+Key: C
+
+[C]Twinkle [F]twinkle [C]little [G]star
+| C / / / | F / C / | G / C / | C / / / |
+| Am / F / | C / G / | C / / / |
+
+e|-----0-0---3-3---1-1---0-----|
+B|-1-1-----------------------3--|
+G|------------------------------|`;
+
+const els = {
+  scoreInput: document.querySelector("#scoreInput"),
+  parseStatus: document.querySelector("#parseStatus"),
+  songTitle: document.querySelector("#songTitle"),
+  songBpm: document.querySelector("#songBpm"),
+  songTime: document.querySelector("#songTime"),
+  songKey: document.querySelector("#songKey"),
+  tempoRange: document.querySelector("#tempoRange"),
+  tempoLabel: document.querySelector("#tempoLabel"),
+  previewStatus: document.querySelector("#previewStatus"),
+  scorePreview: document.querySelector("#scorePreview"),
+  beatGrid: document.querySelector("#beatGrid"),
+  chordList: document.querySelector("#chordList"),
+  chordCount: document.querySelector("#chordCount"),
+  chordDiagram: document.querySelector("#chordDiagram"),
+  progressFill: document.querySelector("#progressFill"),
+  progressText: document.querySelector("#progressText"),
+  currentBeat: document.querySelector("#currentBeat"),
+  playBtn: document.querySelector("#playBtn"),
+  stopBtn: document.querySelector("#stopBtn"),
+  metronomeBtn: document.querySelector("#metronomeBtn"),
+  loadSampleBtn: document.querySelector("#loadSampleBtn"),
+  fileInput: document.querySelector("#fileInput"),
+  smartSlow: document.querySelector("#smartSlow"),
+  micBtn: document.querySelector("#micBtn"),
+  micStatus: document.querySelector("#micStatus"),
+  detectedNote: document.querySelector("#detectedNote"),
+  detectedFreq: document.querySelector("#detectedFreq"),
+  needle: document.querySelector("#needle")
+};
+
+let parsed = { title: "-", bpm: 90, time: "4/4", key: "-", chords: [], beats: [], lyricLines: [], measures: [], tabLines: [] };
+let audioCtx;
+let analyser;
+let micSource;
+let animationId;
+let playTimer;
+let metronomeTimer;
+let currentIndex = -1;
+let selectedString = "E2";
+let lastDetected = null;
+
+function parseScore(text) {
+  const lines = text.split(/\r?\n/);
+  const meta = { title: "未命名练习", bpm: 90, time: "4/4", key: "-" };
+  const chordSet = new Set();
+  const beats = [];
+  const lyricLines = [];
+  const measures = [];
+  const tabLines = [];
+  const chordPattern = /\b[A-G](?:#|b)?m?(?:maj7|m7|7|sus4|add9|dim|aug)?\b/g;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const metaMatch = line.match(/^(title|song|bpm|tempo|time|key)\s*:\s*(.+)$/i);
+    if (metaMatch) {
+      const name = metaMatch[1].toLowerCase();
+      const value = metaMatch[2].trim();
+      if (name === "title" || name === "song") meta.title = value;
+      if (name === "bpm" || name === "tempo") meta.bpm = Number.parseInt(value, 10) || meta.bpm;
+      if (name === "time") meta.time = value;
+      if (name === "key") meta.key = value;
+      continue;
+    }
+
+    const bracketChords = [...line.matchAll(/\[([A-G][#b]?m?(?:maj7|m7|7|sus4|add9|dim|aug)?)\]/g)].map((m) => m[1]);
+    bracketChords.forEach((chord) => chordSet.add(chord));
+    if (bracketChords.length) lyricLines.push(parseChordLyricLine(line));
+
+    if (line.includes("|")) {
+      const tabMatch = line.match(/^([eBGDAE])\|(.*)$/);
+      if (tabMatch) {
+        tabLines.push({ string: tabMatch[1], body: tabMatch[2] });
+        continue;
+      }
+      const bars = line.split("|").map((part) => part.trim()).filter(Boolean);
+      bars.forEach((bar) => {
+        const rawTokens = bar.match(/[A-G](?:#|b)?m?(?:maj7|m7|7|sus4|add9|dim|aug)?|\/|-/g) || [];
+        const slots = rawTokens.length ? rawTokens : ["/", "/", "/", "/"];
+        let currentChord = beats.at(-1)?.chord || [...chordSet][0] || "C";
+        const measure = { index: measures.length + 1, beats: [] };
+        slots.forEach((token) => {
+          if (token !== "/" && token !== "-") {
+            currentChord = token;
+            chordSet.add(token);
+          }
+          const beat = { chord: currentChord, expected: chordRootToNote(currentChord), status: "pending", measure: measure.index };
+          beats.push(beat);
+          measure.beats.push(currentChord);
+        });
+        measures.push(measure);
+      });
+    } else {
+      const inline = line.replace(/\[[^\]]+\]/g, " ").match(chordPattern) || [];
+      inline.forEach((chord) => chordSet.add(chord));
+    }
+  }
+
+  if (!beats.length) {
+    [...chordSet].forEach((chord) => beats.push({ chord, expected: chordRootToNote(chord), status: "pending" }));
+  }
+
+  return {
+    ...meta,
+    chords: [...chordSet].filter((item) => item !== "/").sort(),
+    beats: beats.slice(0, 96),
+    lyricLines,
+    measures,
+    tabLines
+  };
+}
+
+function parseChordLyricLine(line) {
+  const units = [];
+  let cursor = 0;
+  let currentChord = "";
+  const matches = [...line.matchAll(/\[([^\]]+)\]/g)];
+  matches.forEach((match) => {
+    const plain = line.slice(cursor, match.index);
+    if (plain) units.push(...splitLyricText(plain, currentChord));
+    currentChord = match[1];
+    cursor = match.index + match[0].length;
+  });
+  const tail = line.slice(cursor);
+  if (tail) units.push(...splitLyricText(tail, currentChord));
+  return units.filter((unit) => unit.word.length || unit.chord.length);
+}
+
+function splitLyricText(text, chord) {
+  return text.split(/(\s+)/).filter(Boolean).map((word, index) => ({
+    chord: index === 0 ? chord : "",
+    word
+  }));
+}
+
+function chordRootToNote(chord) {
+  const root = chord.match(/[A-G][#b]?/)?.[0] || "C";
+  return root.replace("b", "").replace("#", "");
+}
+
+function renderParsed() {
+  els.songTitle.textContent = parsed.title;
+  els.songBpm.textContent = parsed.bpm;
+  els.songTime.textContent = parsed.time;
+  els.songKey.textContent = parsed.key;
+  els.tempoRange.value = parsed.bpm;
+  els.tempoLabel.textContent = parsed.bpm;
+  els.parseStatus.textContent = `${parsed.beats.length} 拍`;
+  els.previewStatus.textContent = `${parsed.lyricLines.length} 行歌词 / ${parsed.measures.length} 小节 / ${parsed.tabLines.length} 条TAB`;
+  els.chordCount.textContent = `${parsed.chords.length} 个`;
+
+  els.chordList.innerHTML = "";
+  parsed.chords.forEach((chord, index) => {
+    const button = document.createElement("button");
+    button.className = "chord-chip";
+    button.type = "button";
+    button.textContent = chord;
+    button.addEventListener("click", () => selectChord(chord));
+    els.chordList.appendChild(button);
+    if (index === 0) selectChord(chord);
+  });
+
+  if (!parsed.chords.length) {
+    els.chordDiagram.textContent = "暂未识别到和弦";
+  }
+
+  els.beatGrid.innerHTML = "";
+  parsed.beats.forEach((beat, index) => {
+    const cell = document.createElement("div");
+    cell.className = "beat";
+    cell.dataset.index = index;
+    cell.innerHTML = `<small>${index + 1}</small><strong>${beat.chord}</strong>`;
+    els.beatGrid.appendChild(cell);
+  });
+  renderScorePreview();
+  updateProgress(0);
+}
+
+function renderScorePreview() {
+  if (!parsed.beats.length && !parsed.lyricLines.length && !parsed.tabLines.length) {
+    els.scorePreview.innerHTML = `<div class="preview-empty">粘贴谱子后会在这里生成更易读的预览。</div>`;
+    return;
+  }
+
+  const metaHtml = `
+    <div class="preview-meta">
+      <span>${escapeHtml(parsed.title)}</span>
+      <span>${escapeHtml(String(parsed.bpm))} BPM</span>
+      <span>${escapeHtml(parsed.time)}</span>
+      <span>Key ${escapeHtml(parsed.key)}</span>
+    </div>`;
+
+  const lyricHtml = parsed.lyricLines.length ? `
+    <div class="lyric-score">
+      ${parsed.lyricLines.map((line) => `
+        <div class="lyric-line">
+          ${line.map((unit) => `
+            <span class="lyric-unit">
+              <span class="chord-above">${escapeHtml(unit.chord)}</span>
+              <span class="word">${escapeHtml(unit.word)}</span>
+            </span>`).join("")}
+        </div>`).join("")}
+    </div>` : "";
+
+  const measureHtml = parsed.measures.length ? `
+    <div class="measure-score">
+      ${parsed.measures.map((measure) => `
+        <div class="measure-card" data-measure="${measure.index}">
+          <small>小节 ${measure.index}</small>
+          <div class="measure-beats">
+            ${measure.beats.map((chord) => `<span>${escapeHtml(chord)}</span>`).join("")}
+          </div>
+        </div>`).join("")}
+    </div>` : "";
+
+  const tabHtml = parsed.tabLines.length ? `
+    <div class="tab-score">
+      ${parsed.tabLines.map((line) => `
+        <div class="tab-line">
+          <span class="tab-string">${escapeHtml(line.string)}</span>
+          <span class="tab-body">|${highlightTabNotes(line.body)}</span>
+        </div>`).join("")}
+    </div>` : "";
+
+  els.scorePreview.innerHTML = metaHtml + lyricHtml + measureHtml + tabHtml;
+}
+
+function highlightTabNotes(text) {
+  return escapeHtml(text).replace(/(\d+)/g, "<strong>$1</strong>");
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+function selectChord(chord) {
+  document.querySelectorAll(".chord-chip").forEach((button) => {
+    button.classList.toggle("active", button.textContent === chord);
+  });
+  const base = CHORDS[chord] || CHORDS[chord.replace(/7|sus4|add9|maj7|m7/g, "")] || CHORDS.C;
+  els.chordDiagram.innerHTML = `
+    <div class="diagram">
+      <div class="diagram-title">${chord}</div>
+      <div class="muted-strings">${base.muted.map((item) => `<span>${item}</span>`).join("")}</div>
+      <div class="fretboard">
+        ${base.fingers.map(([stringNo, fret, finger]) => {
+          const col = 7 - stringNo;
+          return `<span class="finger" style="grid-column:${col};grid-row:${fret};">${finger}</span>`;
+        }).join("")}
+      </div>
+    </div>`;
+}
+
+function updateFromInput() {
+  parsed = parseScore(els.scoreInput.value);
+  renderParsed();
+}
+
+function ensureAudio() {
+  if (!audioCtx) audioCtx = new AudioContext();
+  return audioCtx;
+}
+
+function tickSound(frequency = 880) {
+  const ctx = ensureAudio();
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.frequency.value = frequency;
+  gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.22, ctx.currentTime + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.075);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start();
+  osc.stop(ctx.currentTime + 0.085);
+}
+
+function startPractice() {
+  stopPractice();
+  if (!parsed.beats.length) return;
+  currentIndex = -1;
+  parsed.beats.forEach((beat) => beat.status = "pending");
+  const step = () => {
+    currentIndex += 1;
+    if (currentIndex >= parsed.beats.length) {
+      stopPractice(false);
+      return;
+    }
+    markBeat(currentIndex);
+    tickSound(currentIndex % 4 === 0 ? 1050 : 760);
+    scoreCurrentBeat();
+    playTimer = window.setTimeout(step, 60000 / Number(els.tempoRange.value));
+  };
+  step();
+}
+
+function stopPractice(reset = true) {
+  window.clearTimeout(playTimer);
+  playTimer = null;
+  if (reset) {
+    currentIndex = -1;
+    els.currentBeat.textContent = "未开始";
+    document.querySelectorAll(".beat").forEach((cell) => cell.classList.remove("active"));
+    document.querySelectorAll(".measure-card").forEach((card) => card.classList.remove("active"));
+    updateProgress(0);
+  }
+}
+
+function markBeat(index) {
+  document.querySelectorAll(".beat").forEach((cell) => cell.classList.toggle("active", Number(cell.dataset.index) === index));
+  const beat = parsed.beats[index];
+  els.currentBeat.textContent = `第 ${index + 1} 拍：${beat.chord}`;
+  document.querySelectorAll(".measure-card").forEach((card) => {
+    card.classList.toggle("active", Number(card.dataset.measure) === beat.measure);
+  });
+  updateProgress(((index + 1) / parsed.beats.length) * 100);
+}
+
+function scoreCurrentBeat() {
+  const beat = parsed.beats[currentIndex];
+  const cell = document.querySelector(`.beat[data-index="${currentIndex}"]`);
+  if (!beat || !cell) return;
+  if (!lastDetected) return;
+  const ok = lastDetected.note.startsWith(beat.expected);
+  beat.status = ok ? "good" : "bad";
+  cell.classList.toggle("good", ok);
+  cell.classList.toggle("bad", !ok);
+  if (!ok && els.smartSlow.checked) {
+    const nextTempo = Math.max(45, Number(els.tempoRange.value) - 4);
+    els.tempoRange.value = nextTempo;
+    els.tempoLabel.textContent = nextTempo;
+  }
+}
+
+function updateProgress(percent) {
+  const value = Math.max(0, Math.min(100, Math.round(percent)));
+  els.progressFill.style.width = `${value}%`;
+  els.progressText.textContent = `${value}%`;
+}
+
+function toggleMetronome() {
+  if (metronomeTimer) {
+    window.clearInterval(metronomeTimer);
+    metronomeTimer = null;
+    els.metronomeBtn.textContent = "节拍器";
+    return;
+  }
+  tickSound();
+  metronomeTimer = window.setInterval(() => tickSound(), 60000 / Number(els.tempoRange.value));
+  els.metronomeBtn.textContent = "停止节拍器";
+}
+
+async function startMic() {
+  const ctx = ensureAudio();
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  analyser = ctx.createAnalyser();
+  analyser.fftSize = 2048;
+  micSource = ctx.createMediaStreamSource(stream);
+  micSource.connect(analyser);
+  els.micStatus.textContent = "正在监听";
+  detectPitchLoop();
+}
+
+function detectPitchLoop() {
+  const buffer = new Float32Array(analyser.fftSize);
+  analyser.getFloatTimeDomainData(buffer);
+  const freq = autoCorrelate(buffer, audioCtx.sampleRate);
+  if (freq > 0) {
+    const note = frequencyToNote(freq);
+    const target = NOTE_FREQ[selectedString] || note.frequency;
+    const cents = 1200 * Math.log2(freq / target);
+    lastDetected = note;
+    els.detectedNote.textContent = note.note;
+    els.detectedFreq.textContent = `${Math.round(freq)} Hz`;
+    els.needle.style.left = `${Math.max(0, Math.min(100, 50 + cents / 2))}%`;
+  }
+  animationId = requestAnimationFrame(detectPitchLoop);
+}
+
+function autoCorrelate(buffer, sampleRate) {
+  let rms = 0;
+  for (const value of buffer) rms += value * value;
+  rms = Math.sqrt(rms / buffer.length);
+  if (rms < 0.012) return -1;
+
+  let bestOffset = -1;
+  let bestCorrelation = 0;
+  const maxOffset = Math.floor(sampleRate / 70);
+  const minOffset = Math.floor(sampleRate / 500);
+  for (let offset = minOffset; offset < maxOffset; offset += 1) {
+    let correlation = 0;
+    for (let i = 0; i < buffer.length - offset; i += 1) {
+      correlation += 1 - Math.abs(buffer[i] - buffer[i + offset]);
+    }
+    correlation /= buffer.length - offset;
+    if (correlation > bestCorrelation) {
+      bestCorrelation = correlation;
+      bestOffset = offset;
+    }
+  }
+  return bestCorrelation > 0.88 ? sampleRate / bestOffset : -1;
+}
+
+function frequencyToNote(freq) {
+  const noteNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  const midi = Math.round(69 + 12 * Math.log2(freq / 440));
+  const octave = Math.floor(midi / 12) - 1;
+  const name = noteNames[((midi % 12) + 12) % 12];
+  return { note: `${name}${octave}`, frequency: 440 * Math.pow(2, (midi - 69) / 12) };
+}
+
+els.scoreInput.addEventListener("input", updateFromInput);
+els.tempoRange.addEventListener("input", () => {
+  els.tempoLabel.textContent = els.tempoRange.value;
+  if (metronomeTimer) {
+    window.clearInterval(metronomeTimer);
+    metronomeTimer = window.setInterval(() => tickSound(), 60000 / Number(els.tempoRange.value));
+  }
+});
+els.playBtn.addEventListener("click", startPractice);
+els.stopBtn.addEventListener("click", () => stopPractice(true));
+els.metronomeBtn.addEventListener("click", toggleMetronome);
+els.loadSampleBtn.addEventListener("click", () => {
+  els.scoreInput.value = sampleScore;
+  updateFromInput();
+});
+els.fileInput.addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  els.scoreInput.value = await file.text();
+  updateFromInput();
+});
+els.micBtn.addEventListener("click", () => {
+  startMic().catch(() => {
+    els.micStatus.textContent = "麦克风权限不可用";
+  });
+});
+document.querySelectorAll("[data-string]").forEach((button) => {
+  button.addEventListener("click", () => {
+    selectedString = button.dataset.string;
+    document.querySelectorAll("[data-string]").forEach((item) => item.classList.toggle("primary", item === button));
+  });
+});
+
+els.scoreInput.value = sampleScore;
+updateFromInput();
