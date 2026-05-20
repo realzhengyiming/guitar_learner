@@ -16,10 +16,22 @@ const CHORDS = {
   Dm: { muted: ["x", "x", "0", "2", "3", "1"], fingers: [[3, 2, 2], [2, 3, 3], [1, 1, 1]] }
 };
 
+const JIANPU_TO_NOTE = {
+  "1": { name: "C4", midi: 60 },
+  "2": { name: "D4", midi: 62 },
+  "3": { name: "E4", midi: 64 },
+  "4": { name: "F4", midi: 65 },
+  "5": { name: "G4", midi: 67 },
+  "6": { name: "A4", midi: 69 },
+  "7": { name: "B4", midi: 71 }
+};
+
 const sampleScore = `Title: 小星星练习
 BPM: 92
 Time: 4/4
 Key: C
+
+Notation: 1 1 5 5 6 6 5 - | 4 4 3 3 2 2 1 -
 
 [C]Twinkle [F]twinkle [C]little [G]star
 | C / / / | F / C / | G / C / | C / / / |
@@ -60,7 +72,7 @@ const els = {
   needle: document.querySelector("#needle")
 };
 
-let parsed = { title: "-", bpm: 90, time: "4/4", key: "-", chords: [], beats: [], lyricLines: [], measures: [], tabLines: [] };
+let parsed = { title: "-", bpm: 90, time: "4/4", key: "-", chords: [], beats: [], lyricLines: [], measures: [], tabLines: [], staffEvents: [] };
 let audioCtx;
 let analyser;
 let micSource;
@@ -79,11 +91,18 @@ function parseScore(text) {
   const lyricLines = [];
   const measures = [];
   const tabLines = [];
+  const staffEvents = [];
   const chordPattern = /\b[A-G](?:#|b)?m?(?:maj7|m7|7|sus4|add9|dim|aug)?\b/g;
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line) continue;
+    const notationLine = readNotationLine(line);
+    if (notationLine) {
+      staffEvents.push(...parseJianpuLine(notationLine, staffEvents.length));
+      continue;
+    }
+
     const metaMatch = line.match(/^(title|song|bpm|tempo|time|key)\s*:\s*(.+)$/i);
     if (metaMatch) {
       const name = metaMatch[1].toLowerCase();
@@ -128,7 +147,16 @@ function parseScore(text) {
     }
   }
 
-  if (!beats.length) {
+  if (staffEvents.length) {
+    beats.splice(0, beats.length, ...staffEvents.map((event, index) => ({
+      chord: event.isRest ? "休止" : event.note,
+      expected: event.letter,
+      status: "pending",
+      measure: event.measure,
+      staffIndex: index,
+      isRest: event.isRest
+    })));
+  } else if (!beats.length) {
     [...chordSet].forEach((chord) => beats.push({ chord, expected: chordRootToNote(chord), status: "pending" }));
   }
 
@@ -138,8 +166,63 @@ function parseScore(text) {
     beats: beats.slice(0, 96),
     lyricLines,
     measures,
-    tabLines
+    tabLines,
+    staffEvents: staffEvents.slice(0, 96)
   };
+}
+
+function readNotationLine(line) {
+  const labelMatch = line.match(/^(notation|jianpu|简谱|melody)\s*:\s*(.+)$/i);
+  if (labelMatch) return labelMatch[2].trim();
+  if (/^[\d\s|.\-,'_]+$/.test(line) && /[1-7]/.test(line)) return line;
+  return "";
+}
+
+function parseJianpuLine(line, offset) {
+  const events = [];
+  let measure = 1;
+  let lastNote = null;
+  const tokens = line.match(/\||[0-7](?:[.,']*)|-|_/g) || [];
+  tokens.forEach((token) => {
+    if (token === "|") {
+      measure += 1;
+      return;
+    }
+    if (token === "-" || token === "_") {
+      if (lastNote) {
+        events.push({ ...lastNote, index: offset + events.length, label: "-", isHold: true, measure });
+      }
+      return;
+    }
+    if (token.startsWith("0")) {
+      events.push({ index: offset + events.length, label: "0", note: "Rest", letter: "", midi: null, isRest: true, measure });
+      lastNote = null;
+      return;
+    }
+    const degree = token[0];
+    const octaveMarks = token.slice(1);
+    const base = JIANPU_TO_NOTE[degree];
+    if (!base) return;
+    const octaveShift = (octaveMarks.match(/'/g) || []).length - (octaveMarks.match(/[.,]/g) || []).length;
+    const midi = base.midi + octaveShift * 12;
+    const note = midiToNoteName(midi);
+    lastNote = {
+      index: offset + events.length,
+      label: token,
+      note,
+      letter: note.replace(/\d/g, "").replace("#", ""),
+      midi,
+      isRest: false,
+      measure
+    };
+    events.push(lastNote);
+  });
+  return events;
+}
+
+function midiToNoteName(midi) {
+  const names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  return `${names[((midi % 12) + 12) % 12]}${Math.floor(midi / 12) - 1}`;
 }
 
 function parseChordLyricLine(line) {
@@ -178,7 +261,7 @@ function renderParsed() {
   els.tempoRange.value = parsed.bpm;
   els.tempoLabel.textContent = parsed.bpm;
   els.parseStatus.textContent = `${parsed.beats.length} 拍`;
-  els.previewStatus.textContent = `${parsed.lyricLines.length} 行歌词 / ${parsed.measures.length} 小节 / ${parsed.tabLines.length} 条TAB`;
+  els.previewStatus.textContent = `${parsed.staffEvents.length} 个五线谱音 / ${parsed.lyricLines.length} 行歌词 / ${parsed.measures.length} 小节`;
   els.chordCount.textContent = `${parsed.chords.length} 个`;
 
   els.chordList.innerHTML = "";
@@ -201,7 +284,7 @@ function renderParsed() {
     const cell = document.createElement("div");
     cell.className = "beat";
     cell.dataset.index = index;
-    cell.innerHTML = `<small>${index + 1}</small><strong>${beat.chord}</strong>`;
+    cell.innerHTML = `<small>${index + 1}</small><strong>${escapeHtml(beat.chord)}</strong>`;
     els.beatGrid.appendChild(cell);
   });
   renderScorePreview();
@@ -221,6 +304,8 @@ function renderScorePreview() {
       <span>${escapeHtml(parsed.time)}</span>
       <span>Key ${escapeHtml(parsed.key)}</span>
     </div>`;
+
+  const staffHtml = parsed.staffEvents.length ? renderStaffSvg(parsed.staffEvents) : "";
 
   const lyricHtml = parsed.lyricLines.length ? `
     <div class="lyric-score">
@@ -254,7 +339,69 @@ function renderScorePreview() {
         </div>`).join("")}
     </div>` : "";
 
-  els.scorePreview.innerHTML = metaHtml + lyricHtml + measureHtml + tabHtml;
+  els.scorePreview.innerHTML = metaHtml + staffHtml + lyricHtml + measureHtml + tabHtml;
+}
+
+function renderStaffSvg(events) {
+  const noteGap = 48;
+  const left = 72;
+  const top = 28;
+  const lineGap = 10;
+  const width = Math.max(760, left + events.length * noteGap + 42);
+  const height = 150;
+  const staffLines = Array.from({ length: 5 }, (_, index) => {
+    const y = top + index * lineGap;
+    return `<line x1="42" y1="${y}" x2="${width - 24}" y2="${y}" />`;
+  }).join("");
+  const noteHtml = events.map((event, index) => {
+    const x = left + index * noteGap;
+    const y = event.isRest ? top + lineGap * 2 : staffYFromMidi(event.midi, top, lineGap);
+    const bar = index > 0 && event.measure !== events[index - 1].measure
+      ? `<line class="staff-bar" x1="${x - noteGap / 2}" y1="${top}" x2="${x - noteGap / 2}" y2="${top + lineGap * 4}" />`
+      : "";
+    if (event.isRest) {
+      return `${bar}<g class="staff-note" data-staff-index="${event.index}"><rect x="${x - 8}" y="${y - 5}" width="16" height="8" rx="2" /><text x="${x}" y="${height - 18}">${escapeHtml(event.label)}</text></g>`;
+    }
+    return `${bar}<g class="staff-note" data-staff-index="${event.index}">
+      ${ledgerLinesFor(event.midi, x, top, lineGap)}
+      <ellipse cx="${x}" cy="${y}" rx="9" ry="6" transform="rotate(-18 ${x} ${y})" />
+      <line x1="${x + 8}" y1="${y}" x2="${x + 8}" y2="${Math.min(y, top + lineGap * 2) - 34}" />
+      <text x="${x}" y="${height - 18}">${escapeHtml(event.label)}</text>
+      <title>${escapeHtml(event.note)}</title>
+    </g>`;
+  }).join("");
+
+  return `
+    <div class="staff-score" role="img" aria-label="五线谱预览">
+      <svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">
+        <g class="staff-lines">${staffLines}</g>
+        <text class="staff-clef" x="14" y="${top + lineGap * 3.35}">G</text>
+        ${noteHtml}
+      </svg>
+    </div>`;
+}
+
+function staffYFromMidi(midi, top, lineGap) {
+  const bottomLineMidi = 64;
+  return top + lineGap * 4 - ((midi - bottomLineMidi) * lineGap) / 2;
+}
+
+function ledgerLinesFor(midi, x, top, lineGap) {
+  const y = staffYFromMidi(midi, top, lineGap);
+  const lines = [];
+  if (midi <= 60) {
+    for (let lineMidi = 60; lineMidi >= midi; lineMidi -= 2) {
+      const lineY = staffYFromMidi(lineMidi, top, lineGap);
+      if (lineY > top + lineGap * 4) lines.push(`<line class="ledger-line" x1="${x - 13}" y1="${lineY}" x2="${x + 13}" y2="${lineY}" />`);
+    }
+  }
+  if (y < top) {
+    for (let lineMidi = 77; lineMidi <= midi; lineMidi += 2) {
+      const lineY = staffYFromMidi(lineMidi, top, lineGap);
+      if (lineY < top) lines.push(`<line class="ledger-line" x1="${x - 13}" y1="${lineY}" x2="${x + 13}" y2="${lineY}" />`);
+    }
+  }
+  return lines.join("");
 }
 
 function highlightTabNotes(text) {
@@ -338,6 +485,7 @@ function stopPractice(reset = true) {
     els.currentBeat.textContent = "未开始";
     document.querySelectorAll(".beat").forEach((cell) => cell.classList.remove("active"));
     document.querySelectorAll(".measure-card").forEach((card) => card.classList.remove("active"));
+    document.querySelectorAll(".staff-note").forEach((note) => note.classList.remove("active"));
     updateProgress(0);
   }
 }
@@ -345,9 +493,12 @@ function stopPractice(reset = true) {
 function markBeat(index) {
   document.querySelectorAll(".beat").forEach((cell) => cell.classList.toggle("active", Number(cell.dataset.index) === index));
   const beat = parsed.beats[index];
-  els.currentBeat.textContent = `第 ${index + 1} 拍：${beat.chord}`;
+  els.currentBeat.textContent = parsed.staffEvents.length ? `第 ${index + 1} 音：${beat.chord}` : `第 ${index + 1} 拍：${beat.chord}`;
   document.querySelectorAll(".measure-card").forEach((card) => {
     card.classList.toggle("active", Number(card.dataset.measure) === beat.measure);
+  });
+  document.querySelectorAll(".staff-note").forEach((note) => {
+    note.classList.toggle("active", Number(note.dataset.staffIndex) === beat.staffIndex);
   });
   updateProgress(((index + 1) / parsed.beats.length) * 100);
 }
@@ -356,6 +507,7 @@ function scoreCurrentBeat() {
   const beat = parsed.beats[currentIndex];
   const cell = document.querySelector(`.beat[data-index="${currentIndex}"]`);
   if (!beat || !cell) return;
+  if (beat.isRest) return;
   if (!lastDetected) return;
   const ok = lastDetected.note.startsWith(beat.expected);
   beat.status = ok ? "good" : "bad";

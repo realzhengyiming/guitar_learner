@@ -202,6 +202,65 @@ textarea {
   font-weight: 800;
 }
 
+.staff-score {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fffdf8;
+  padding: 12px;
+}
+
+.staff-score svg {
+  display: block;
+  min-width: 100%;
+}
+
+.staff-lines line,
+.ledger-line,
+.staff-bar {
+  stroke: #2d2926;
+  stroke-width: 1.4;
+}
+
+.staff-bar {
+  stroke: var(--line);
+  stroke-width: 2;
+}
+
+.staff-clef {
+  fill: var(--accent-2);
+  font: 900 40px Georgia, serif;
+}
+
+.staff-note ellipse,
+.staff-note rect {
+  fill: var(--ink);
+}
+
+.staff-note line {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.staff-note text {
+  fill: var(--muted);
+  font: 800 13px Consolas, "Cascadia Mono", monospace;
+  text-anchor: middle;
+}
+
+.staff-note.active ellipse,
+.staff-note.active rect {
+  fill: var(--accent-2);
+}
+
+.staff-note.active line {
+  stroke: var(--accent-2);
+}
+
+.staff-note.active text {
+  fill: var(--accent-2);
+}
+
 .lyric-score {
   display: grid;
   gap: 8px;
