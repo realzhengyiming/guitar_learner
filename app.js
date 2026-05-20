@@ -207,10 +207,11 @@ function parseTabEvents(lines) {
   if (!lines.length) return [];
   const ordered = orderTabLines(lines);
   const maxLength = Math.max(...ordered.map((line) => line.body.length));
+  const measureStarts = getTabMeasureStarts(ordered);
   const events = [];
-  let measure = 1;
   for (let col = 0; col < maxLength; col += 1) {
     const columnNotes = [];
+    const measure = measureForColumn(col, measureStarts);
     ordered.forEach((line) => {
       const char = line.body[col] || "";
       if (!/\d/.test(char)) return;
@@ -235,9 +236,44 @@ function parseTabEvents(lines) {
       });
     });
     if (columnNotes.length) events.push(...columnNotes);
-    if (ordered.some((line) => line.body[col] === "|")) measure += 1;
   }
   return events.slice(0, 160).map((event, index) => ({ ...event, index }));
+}
+
+function getTabMeasureStarts(lines) {
+  const maxLength = getTabBodyLength(lines);
+  const explicitBars = new Set([0]);
+  lines.forEach((line) => {
+    [...line.body].forEach((char, index) => {
+      if (char === "|" && index + 1 < maxLength) explicitBars.add(index + 1);
+    });
+  });
+  const explicit = [...explicitBars].filter((item) => item < maxLength).sort((a, b) => a - b);
+  if (explicit.length > 1) return explicit;
+
+  const noteColumns = [];
+  for (let col = 0; col < maxLength; col += 1) {
+    if (lines.some((line) => /\d/.test(line.body[col] || "") && !/\d/.test(line.body[col - 1] || ""))) {
+      noteColumns.push(col);
+    }
+  }
+  const starts = [0];
+  noteColumns.forEach((col, index) => {
+    if (index > 0 && index % 4 === 0) starts.push(col);
+  });
+  return starts;
+}
+
+function getTabBodyLength(lines) {
+  return Math.max(...lines.map((line) => line.body.replace(/\|+$/g, "").length), 0);
+}
+
+function measureForColumn(col, starts) {
+  let measure = 1;
+  starts.forEach((start, index) => {
+    if (col >= start) measure = index + 1;
+  });
+  return measure;
 }
 
 function orderTabLines(lines) {
@@ -416,37 +452,59 @@ function renderScorePreview() {
 
 function renderTabScore(lines) {
   const ordered = orderTabLines(lines);
+  const measureStarts = getTabMeasureStarts(ordered);
+  const maxLength = getTabBodyLength(ordered);
+  const ranges = getTabMeasureRanges(measureStarts, maxLength);
+  const measureLabels = ranges.map((range, index) => {
+    return `<span style="--tab-measure-width:${measureWidth(range)}ch">小节 ${index + 1}</span>`;
+  }).join("");
   return `
     <div class="tab-score" role="img" aria-label="吉他六线谱预览">
+      <div class="tab-measure-ruler">
+        <span></span>
+        <div>${measureLabels}</div>
+      </div>
       ${ordered.map((line) => `
         <div class="tab-line">
           <span class="tab-string">${escapeHtml(line.string)}</span>
-          <span class="tab-body">|${renderTabBody(line)}</span>
+          <span class="tab-body">${renderTabBody(line, ranges)}</span>
         </div>`).join("")}
     </div>`;
 }
 
-function renderTabBody(line) {
-  let html = "";
-  for (let col = 0; col < line.body.length; col += 1) {
-    const char = line.body[col];
-    if (/\d/.test(char)) {
-      let rawFret = char;
-      let end = col + 1;
-      while (/\d/.test(line.body[end] || "")) {
-        rawFret += line.body[end];
-        end += 1;
+function getTabMeasureRanges(starts, maxLength) {
+  return starts.map((start, index) => ({
+    index: index + 1,
+    start,
+    end: starts[index + 1] ?? maxLength
+  }));
+}
+
+function measureWidth(range) {
+  return Math.max(12, range.end - range.start + 1);
+}
+
+function renderTabBody(line, ranges) {
+  return ranges.map((range) => {
+    let segment = "";
+    for (let col = range.start; col < range.end; col += 1) {
+      const char = line.body[col];
+      if (/\d/.test(char)) {
+        let rawFret = char;
+        let end = col + 1;
+        while (end < range.end && /\d/.test(line.body[end] || "")) {
+          rawFret += line.body[end];
+          end += 1;
+        }
+        const event = parsed.tabEvents.find((item) => item.string === line.string && item.column === col && item.fretText === rawFret);
+        segment += `<span class="tab-note" data-tab-index="${event?.index ?? ""}">${escapeHtml(rawFret)}</span>`;
+        col = end - 1;
+      } else {
+        segment += escapeHtml(char && char !== "|" ? char : "-");
       }
-      const event = parsed.tabEvents.find((item) => item.string === line.string && item.column === col && item.fretText === rawFret);
-      html += `<span class="tab-note" data-tab-index="${event?.index ?? ""}">${escapeHtml(rawFret)}</span>`;
-      col = end - 1;
-    } else if (char === "|") {
-      html += `<span class="tab-bar">|</span>`;
-    } else {
-      html += escapeHtml(char);
     }
-  }
-  return html;
+    return `<span class="tab-measure" data-tab-measure="${range.index}" style="--tab-measure-width:${measureWidth(range)}ch">${segment}</span>`;
+  }).join("");
 }
 
 function renderStaffSvg(events) {
@@ -593,6 +651,7 @@ function stopPractice(reset = true) {
     document.querySelectorAll(".beat").forEach((cell) => cell.classList.remove("active"));
     document.querySelectorAll(".measure-card").forEach((card) => card.classList.remove("active"));
     document.querySelectorAll(".tab-note").forEach((note) => note.classList.remove("active"));
+    document.querySelectorAll(".tab-measure").forEach((line) => line.classList.remove("active"));
     document.querySelectorAll(".staff-note").forEach((note) => note.classList.remove("active"));
     updateProgress(0);
   }
@@ -607,6 +666,9 @@ function markBeat(index) {
   });
   document.querySelectorAll(".tab-note").forEach((note) => {
     note.classList.toggle("active", Number(note.dataset.tabIndex) === beat.tabIndex);
+  });
+  document.querySelectorAll(".tab-measure").forEach((line) => {
+    line.classList.toggle("active", Number(line.dataset.tabMeasure) === beat.measure);
   });
   document.querySelectorAll(".staff-note").forEach((note) => {
     note.classList.toggle("active", Number(note.dataset.staffIndex) === beat.staffIndex);

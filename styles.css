@@ -347,6 +347,30 @@ textarea {
   padding: 12px;
 }
 
+.tab-measure-ruler {
+  display: grid;
+  grid-template-columns: 24px max-content;
+  gap: 8px;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.tab-measure-ruler div {
+  white-space: nowrap;
+  font-family: Consolas, "Cascadia Mono", monospace;
+}
+
+.tab-measure-ruler div span {
+  display: inline-block;
+  width: var(--tab-measure-width);
+  padding-left: 2px;
+  border-left: 2px solid rgba(23, 107, 98, 0.35);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
 .tab-line {
   display: grid;
   grid-template-columns: 24px max-content;
@@ -363,6 +387,24 @@ textarea {
 
 .tab-body {
   color: var(--ink);
+}
+
+.tab-measure {
+  display: inline-block;
+  width: var(--tab-measure-width);
+  padding: 0 2px;
+  border-left: 2px solid var(--accent);
+  color: var(--ink);
+  background: rgba(239, 231, 218, 0.24);
+  white-space: pre;
+}
+
+.tab-measure:last-child {
+  border-right: 2px solid var(--accent);
+}
+
+.tab-measure.active {
+  background: rgba(198, 95, 45, 0.1);
 }
 
 .tab-note {
