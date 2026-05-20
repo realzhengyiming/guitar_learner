@@ -31,15 +31,16 @@ BPM: 92
 Time: 4/4
 Key: C
 
-Notation: 1 1 5 5 6 6 5 - | 4 4 3 3 2 2 1 -
-
 [C]Twinkle [F]twinkle [C]little [G]star
 | C / / / | F / C / | G / C / | C / / / |
 | Am / F / | C / G / | C / / / |
 
 e|-----0-0---3-3---1-1---0-----|
 B|-1-1-----------------------3--|
-G|------------------------------|`;
+G|------------------------------|
+D|------------------------------|
+A|------------------------------|
+E|------------------------------|`;
 
 const els = {
   scoreInput: document.querySelector("#scoreInput"),
@@ -72,7 +73,7 @@ const els = {
   needle: document.querySelector("#needle")
 };
 
-let parsed = { title: "-", bpm: 90, time: "4/4", key: "-", chords: [], beats: [], lyricLines: [], measures: [], tabLines: [], staffEvents: [] };
+let parsed = { title: "-", bpm: 90, time: "4/4", key: "-", chords: [], beats: [], lyricLines: [], measures: [], tabLines: [], tabEvents: [], staffEvents: [] };
 let audioCtx;
 let analyser;
 let micSource;
@@ -91,12 +92,18 @@ function parseScore(text) {
   const lyricLines = [];
   const measures = [];
   const tabLines = [];
+  const tabBlocks = [];
+  let currentTabBlock = [];
   const staffEvents = [];
   const chordPattern = /\b[A-G](?:#|b)?m?(?:maj7|m7|7|sus4|add9|dim|aug)?\b/g;
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
-    if (!line) continue;
+    if (!line) {
+      flushTabBlock(currentTabBlock, tabBlocks);
+      currentTabBlock = [];
+      continue;
+    }
     const notationLine = readNotationLine(line);
     if (notationLine) {
       staffEvents.push(...parseJianpuLine(notationLine, staffEvents.length));
@@ -121,9 +128,17 @@ function parseScore(text) {
     if (line.includes("|")) {
       const tabMatch = line.match(/^([eBGDAE])\|(.*)$/);
       if (tabMatch) {
-        tabLines.push({ string: tabMatch[1], body: tabMatch[2] });
+        const tabLine = { string: tabMatch[1], body: tabMatch[2] };
+        tabLines.push(tabLine);
+        currentTabBlock.push(tabLine);
+        if (currentTabBlock.length === 6) {
+          flushTabBlock(currentTabBlock, tabBlocks);
+          currentTabBlock = [];
+        }
         continue;
       }
+      flushTabBlock(currentTabBlock, tabBlocks);
+      currentTabBlock = [];
       const bars = line.split("|").map((part) => part.trim()).filter(Boolean);
       bars.forEach((bar) => {
         const rawTokens = bar.match(/[A-G](?:#|b)?m?(?:maj7|m7|7|sus4|add9|dim|aug)?|\/|-/g) || [];
@@ -146,8 +161,20 @@ function parseScore(text) {
       inline.forEach((chord) => chordSet.add(chord));
     }
   }
+  flushTabBlock(currentTabBlock, tabBlocks);
 
-  if (staffEvents.length) {
+  const tabEvents = parseTabEvents(tabBlocks.length ? tabBlocks[0] : tabLines);
+
+  if (tabEvents.length) {
+    beats.splice(0, beats.length, ...tabEvents.map((event, index) => ({
+      chord: `${event.string}${event.fret}`,
+      expected: event.noteLetter,
+      status: "pending",
+      measure: event.measure,
+      tabIndex: index,
+      isRest: false
+    })));
+  } else if (staffEvents.length) {
     beats.splice(0, beats.length, ...staffEvents.map((event, index) => ({
       chord: event.isRest ? "休止" : event.note,
       expected: event.letter,
@@ -167,8 +194,60 @@ function parseScore(text) {
     lyricLines,
     measures,
     tabLines,
+    tabEvents,
     staffEvents: staffEvents.slice(0, 96)
   };
+}
+
+function flushTabBlock(block, blocks) {
+  if (block.length) blocks.push([...block]);
+}
+
+function parseTabEvents(lines) {
+  if (!lines.length) return [];
+  const ordered = orderTabLines(lines);
+  const maxLength = Math.max(...ordered.map((line) => line.body.length));
+  const events = [];
+  let measure = 1;
+  for (let col = 0; col < maxLength; col += 1) {
+    const columnNotes = [];
+    ordered.forEach((line) => {
+      const char = line.body[col] || "";
+      if (!/\d/.test(char)) return;
+      let rawFret = char;
+      let end = col + 1;
+      while (/\d/.test(line.body[end] || "")) {
+        rawFret += line.body[end];
+        end += 1;
+      }
+      if (col > 0 && /\d/.test(line.body[col - 1] || "")) return;
+      const fret = Number(rawFret);
+      const note = noteFromTab(line.string, fret);
+      columnNotes.push({
+        index: events.length,
+        string: line.string,
+        fret,
+        fretText: rawFret,
+        note,
+        noteLetter: note.replace(/\d/g, "").replace("#", ""),
+        column: col,
+        measure
+      });
+    });
+    if (columnNotes.length) events.push(...columnNotes);
+    if (ordered.some((line) => line.body[col] === "|")) measure += 1;
+  }
+  return events.slice(0, 160).map((event, index) => ({ ...event, index }));
+}
+
+function orderTabLines(lines) {
+  const order = ["e", "B", "G", "D", "A", "E"];
+  return [...lines].sort((a, b) => order.indexOf(a.string) - order.indexOf(b.string));
+}
+
+function noteFromTab(stringName, fret) {
+  const openMidi = { E: 40, A: 45, D: 50, G: 55, B: 59, e: 64 };
+  return midiToNoteName((openMidi[stringName] || 64) + fret);
 }
 
 function readNotationLine(line) {
@@ -261,7 +340,7 @@ function renderParsed() {
   els.tempoRange.value = parsed.bpm;
   els.tempoLabel.textContent = parsed.bpm;
   els.parseStatus.textContent = `${parsed.beats.length} 拍`;
-  els.previewStatus.textContent = `${parsed.staffEvents.length} 个五线谱音 / ${parsed.lyricLines.length} 行歌词 / ${parsed.measures.length} 小节`;
+  els.previewStatus.textContent = `${parsed.tabEvents.length} 个六线谱音 / ${parsed.lyricLines.length} 行歌词 / ${parsed.measures.length} 小节`;
   els.chordCount.textContent = `${parsed.chords.length} 个`;
 
   els.chordList.innerHTML = "";
@@ -330,16 +409,44 @@ function renderScorePreview() {
         </div>`).join("")}
     </div>` : "";
 
-  const tabHtml = parsed.tabLines.length ? `
-    <div class="tab-score">
-      ${parsed.tabLines.map((line) => `
+  const tabHtml = parsed.tabLines.length ? renderTabScore(parsed.tabLines) : "";
+
+  els.scorePreview.innerHTML = metaHtml + tabHtml + lyricHtml + measureHtml + staffHtml;
+}
+
+function renderTabScore(lines) {
+  const ordered = orderTabLines(lines);
+  return `
+    <div class="tab-score" role="img" aria-label="吉他六线谱预览">
+      ${ordered.map((line) => `
         <div class="tab-line">
           <span class="tab-string">${escapeHtml(line.string)}</span>
-          <span class="tab-body">|${highlightTabNotes(line.body)}</span>
+          <span class="tab-body">|${renderTabBody(line)}</span>
         </div>`).join("")}
-    </div>` : "";
+    </div>`;
+}
 
-  els.scorePreview.innerHTML = metaHtml + staffHtml + lyricHtml + measureHtml + tabHtml;
+function renderTabBody(line) {
+  let html = "";
+  for (let col = 0; col < line.body.length; col += 1) {
+    const char = line.body[col];
+    if (/\d/.test(char)) {
+      let rawFret = char;
+      let end = col + 1;
+      while (/\d/.test(line.body[end] || "")) {
+        rawFret += line.body[end];
+        end += 1;
+      }
+      const event = parsed.tabEvents.find((item) => item.string === line.string && item.column === col && item.fretText === rawFret);
+      html += `<span class="tab-note" data-tab-index="${event?.index ?? ""}">${escapeHtml(rawFret)}</span>`;
+      col = end - 1;
+    } else if (char === "|") {
+      html += `<span class="tab-bar">|</span>`;
+    } else {
+      html += escapeHtml(char);
+    }
+  }
+  return html;
 }
 
 function renderStaffSvg(events) {
@@ -485,6 +592,7 @@ function stopPractice(reset = true) {
     els.currentBeat.textContent = "未开始";
     document.querySelectorAll(".beat").forEach((cell) => cell.classList.remove("active"));
     document.querySelectorAll(".measure-card").forEach((card) => card.classList.remove("active"));
+    document.querySelectorAll(".tab-note").forEach((note) => note.classList.remove("active"));
     document.querySelectorAll(".staff-note").forEach((note) => note.classList.remove("active"));
     updateProgress(0);
   }
@@ -493,9 +601,12 @@ function stopPractice(reset = true) {
 function markBeat(index) {
   document.querySelectorAll(".beat").forEach((cell) => cell.classList.toggle("active", Number(cell.dataset.index) === index));
   const beat = parsed.beats[index];
-  els.currentBeat.textContent = parsed.staffEvents.length ? `第 ${index + 1} 音：${beat.chord}` : `第 ${index + 1} 拍：${beat.chord}`;
+  els.currentBeat.textContent = parsed.tabEvents.length ? `第 ${index + 1} 个TAB音：${beat.chord}` : parsed.staffEvents.length ? `第 ${index + 1} 音：${beat.chord}` : `第 ${index + 1} 拍：${beat.chord}`;
   document.querySelectorAll(".measure-card").forEach((card) => {
     card.classList.toggle("active", Number(card.dataset.measure) === beat.measure);
+  });
+  document.querySelectorAll(".tab-note").forEach((note) => {
+    note.classList.toggle("active", Number(note.dataset.tabIndex) === beat.tabIndex);
   });
   document.querySelectorAll(".staff-note").forEach((note) => {
     note.classList.toggle("active", Number(note.dataset.staffIndex) === beat.staffIndex);

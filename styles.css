@@ -365,6 +365,26 @@ textarea {
   color: var(--ink);
 }
 
+.tab-note {
+  display: inline-block;
+  min-width: 1ch;
+  color: var(--accent-2);
+  font-weight: 900;
+  text-align: center;
+  border-radius: 3px;
+}
+
+.tab-note.active {
+  background: var(--accent-2);
+  color: white;
+  box-shadow: 0 0 0 3px rgba(198, 95, 45, 0.18);
+}
+
+.tab-bar {
+  color: var(--accent);
+  font-weight: 900;
+}
+
 .toggle {
   display: inline-flex;
   align-items: center;
